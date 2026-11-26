@@ -20,7 +20,7 @@ jobs:
 
     env:
       APPS_JSON_PATH: /tmp/apps.json
-      FRAPPE_BRANCH: version-15
+      FRAPPE_BRANCH: develop
       IMAGE_TAG: stable
 
     steps:
@@ -43,7 +43,7 @@ jobs:
           [
             {
               "url": "https://github.com/frappe/payments",
-              "branch": "version-15"
+              "branch": "develop"
             },
             {
               "url": "https://github.com/arush15june/lms",
@@ -75,8 +75,8 @@ jobs:
           build-args: |
             FRAPPE_BRANCH=${{ env.FRAPPE_BRANCH }}
             FRAPPE_PATH=https://github.com/frappe/frappe
-            PYTHON_VERSION=3.11.6
-            NODE_VERSION=22.23.2
+            PYTHON_VERSION=3.14
+            NODE_VERSION=24
 
           secret-files: |
             apps_json=${{ env.APPS_JSON_PATH }}
