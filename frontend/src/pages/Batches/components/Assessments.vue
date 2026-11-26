@@ -4,7 +4,7 @@
 			<h2 class="text-ink-gray-9 font-semibold">
 				{{ __('Assessments') }}
 			</h2>
-			<Button v-if="canAddAssessments()" @click="showModal = true">
+			<Button v-if="canAddAssessments()" @click="openAssessmentForm()">
 				<template #prefix>
 					<span class="lucide-plus h-4 w-4" />
 				</template>
@@ -13,10 +13,11 @@
 		</div>
 		<div v-if="assessments.data?.length" class="text-sm">
 			<ResponsiveListView
+				docked-banner
 				:columns="assessmentColumns"
 				:rows="assessments.data"
 				row-key="name"
-				class="sm:border sm:rounded-lg"
+				class="sm:border sm:rounded-6"
 				:options="listOptions"
 			>
 				<template #cell="{ column, value }">
@@ -35,37 +36,48 @@
 					<Button
 						variant="ghost"
 						:label="__('Delete')"
+						:loading="deleteAssessments.loading"
 						@click="removeAssessments(selections, unselectAll)"
 					>
-						<span class="lucide-trash-2 h-4 w-4" />
+						<template #icon>
+							<span class="lucide-trash-2 size-4" />
+						</template>
 					</Button>
 				</template>
 			</ResponsiveListView>
 		</div>
-		<div v-else class="text-ink-gray-7">
-			{{ __('No assessments added to this batch') }}
-		</div>
+		<SectionEmptyState
+			v-else
+			icon="lucide-clipboard-list"
+			:message="
+				__(
+					'Add quizzes, assignments or programming exercises for students to complete during this batch.'
+				)
+			"
+		/>
 	</div>
-	<AssessmentModal
-		v-model="showModal"
-		v-model:assessments="assessments"
-		:batch="props.batch"
-	/>
 </template>
 <script setup>
+import SectionEmptyState from '@/components/SectionEmptyState.vue'
 import { createResource, Button, Badge } from 'frappe-ui'
-import { computed, inject, ref } from 'vue'
-import AssessmentModal from '@/components/Modals/AssessmentModal.vue'
+import { computed, inject } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { openBatchForm } from '@/composables/useBatchForms'
 import ResponsiveListView from '@/components/ResponsiveListView.vue'
 
 const user = inject('$user')
-const showModal = ref(false)
 const readOnlyMode = window.read_only_mode
 
 const props = defineProps({
 	batch: {
 		type: String,
 		required: true,
+	},
+	// Per-batch: a Course Creator only manages a batch they author, unlike the
+	// session-wide user.data.is_instructor.
+	canManage: {
+		type: Boolean,
+		default: false,
 	},
 	rows: {
 		type: Array,
@@ -89,7 +101,17 @@ const assessments = createResource({
 		batch: props.batch,
 	},
 	auto: true,
+	// Named so AssessmentForm can reload it through getCachedResource after
+	// inserting. Keyed by batch, because BatchDetail is per-batch.
+	cache: ['batchAssessments', props.batch],
 })
+
+const route = useRoute()
+const router = useRouter()
+
+const openAssessmentForm = () => {
+	openBatchForm(router, 'NewAssessment', props.batch, route.hash)
+}
 
 const deleteAssessments = createResource({
 	url: 'lms.lms.api.delete_documents',
@@ -102,6 +124,7 @@ const deleteAssessments = createResource({
 })
 
 const removeAssessments = (selections, unselectAll) => {
+	if (deleteAssessments.loading) return
 	deleteAssessments.submit(
 		{ assessments: Array.from(selections) },
 		{
@@ -162,7 +185,7 @@ const getRowRoute = (row) => {
 
 const canAddAssessments = () => {
 	if (readOnlyMode) return false
-	return user.data?.is_moderator || user.data?.is_evaluator
+	return user.data?.is_moderator || user.data?.is_evaluator || props.canManage
 }
 
 const assessmentColumns = computed(() => {
@@ -199,7 +222,7 @@ const getStatusTheme = (status) => {
 	if (status === 'Pass' || status === 'Passed') {
 		return 'green'
 	} else if (status === 'Not Graded') {
-		return 'orange'
+		return 'amber'
 	} else {
 		return 'red'
 	}

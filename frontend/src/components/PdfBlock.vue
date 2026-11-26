@@ -6,10 +6,10 @@
 					type="button"
 					class="pdf-btn"
 					:disabled="loading || !!error || currentPage <= 1"
-					aria-label="Previous page"
+					:aria-label="__('Previous page')"
 					@click="goToPage(currentPage - 1)"
 				>
-					<ChevronLeft :size="18" :stroke-width="1.5" />
+					<ChevronLeft :size="18" :stroke-width="1.5" class="rtl:rotate-180" />
 				</button>
 				<span class="pdf-page-indicator">{{
 					numPages ? currentPage + ' / ' + numPages : '-'
@@ -18,10 +18,10 @@
 					type="button"
 					class="pdf-btn"
 					:disabled="loading || !!error || currentPage >= numPages"
-					aria-label="Next page"
+					:aria-label="__('Next page')"
 					@click="goToPage(currentPage + 1)"
 				>
-					<ChevronRight :size="18" :stroke-width="1.5" />
+					<ChevronRight :size="18" :stroke-width="1.5" class="rtl:rotate-180" />
 				</button>
 			</div>
 			<div class="pdf-toolbar-group">
@@ -29,7 +29,7 @@
 					type="button"
 					class="pdf-btn"
 					:disabled="loading || !!error"
-					aria-label="Zoom out"
+					:aria-label="__('Zoom out')"
 					@click="zoomOut"
 				>
 					<ZoomOut :size="18" :stroke-width="1.5" />
@@ -38,7 +38,7 @@
 					type="button"
 					class="pdf-btn"
 					:disabled="loading || !!error"
-					aria-label="Fit width"
+					:aria-label="__('Fit width')"
 					@click="fitWidth"
 				>
 					<Maximize2 :size="16" :stroke-width="1.5" />
@@ -47,19 +47,22 @@
 					type="button"
 					class="pdf-btn"
 					:disabled="loading || !!error"
-					aria-label="Zoom in"
+					:aria-label="__('Zoom in')"
 					@click="zoomIn"
 				>
 					<ZoomIn :size="18" :stroke-width="1.5" />
 				</button>
 				<a
 					class="pdf-btn"
-					:href="file"
-					target="_blank"
-					rel="noopener"
-					aria-label="Open in new tab"
+					:href="safeUrl(file)"
+					v-external
+					:aria-label="__('Open in new tab')"
 				>
-					<ExternalLink :size="16" :stroke-width="1.5" />
+					<ExternalLink
+						:size="16"
+						:stroke-width="1.5"
+						class="rtl:-scale-x-100"
+					/>
 				</a>
 			</div>
 		</div>
@@ -67,17 +70,12 @@
 		<div ref="scrollEl" class="pdf-scroll" @scroll.passive="scheduleUpdate">
 			<div v-if="loading" class="pdf-status">
 				<Loader2 :size="20" :stroke-width="1.5" class="pdf-spin" />
-				<span>Loading PDF…</span>
+				<span>{{ __('Loading PDF…') }}</span>
 			</div>
 			<div v-else-if="error" class="pdf-status pdf-error">
 				<span>{{ error }}</span>
-				<a
-					class="pdf-fallback-link"
-					:href="file"
-					target="_blank"
-					rel="noopener"
-				>
-					Open the PDF in a new tab
+				<a class="pdf-fallback-link" :href="safeUrl(file)" v-external>
+					{{ __('Open the PDF in a new tab') }}
 				</a>
 			</div>
 			<div
@@ -109,6 +107,7 @@ import {
 	ExternalLink,
 	Loader2,
 } from 'lucide-vue-next'
+import { safeUrl } from '@/utils/safeUrl'
 
 const props = defineProps({
 	file: { type: String, required: true },
@@ -170,7 +169,7 @@ async function load() {
 
 		const base = import.meta.env.BASE_URL || '/'
 		const loadingTask = pdfjsLib.getDocument({
-			url: props.file,
+			url: safeUrl(props.file),
 			worker: sharedPdfWorker || undefined,
 			cMapUrl: `${base}pdfjs/cmaps/`,
 			cMapPacked: true,
@@ -412,10 +411,9 @@ let sharedPdfWorker = null
 
 <style scoped>
 .pdf-block {
-	border: 1px solid var(--gray-200, #e5e7eb);
-	border-radius: 8px;
+	border-radius: var(--radius-7);
 	overflow: hidden;
-	background: var(--gray-50, #f9fafb);
+	background: var(--surface-gray-1);
 }
 .pdf-toolbar {
 	display: flex;
@@ -423,8 +421,8 @@ let sharedPdfWorker = null
 	justify-content: space-between;
 	gap: 8px;
 	padding: 6px 8px;
-	border-bottom: 1px solid var(--gray-200, #e5e7eb);
-	background: var(--white, #fff);
+	border-bottom: 1px solid var(--outline-gray-2);
+	background: var(--surface-base);
 }
 .pdf-toolbar-group {
 	display: flex;
@@ -439,13 +437,13 @@ let sharedPdfWorker = null
 	min-width: 28px;
 	padding: 0 6px;
 	border-radius: 6px;
-	color: var(--gray-700, #374151);
+	color: var(--ink-gray-7);
 	background: transparent;
 	cursor: pointer;
 	border: none;
 }
 .pdf-btn:hover:not(:disabled) {
-	background: var(--gray-100, #f3f4f6);
+	background: var(--surface-gray-2);
 }
 .pdf-btn:disabled {
 	opacity: 0.4;
@@ -455,7 +453,7 @@ let sharedPdfWorker = null
 	min-width: 56px;
 	text-align: center;
 	font-size: 13px;
-	color: var(--gray-700, #374151);
+	color: var(--ink-gray-7);
 	font-variant-numeric: tabular-nums;
 }
 .pdf-scroll {
@@ -472,8 +470,10 @@ let sharedPdfWorker = null
 	-webkit-overflow-scrolling: touch;
 }
 .pdf-page {
-	background: var(--white, #fff);
-	box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+	/* The page substrate is paper, white in either theme; the canvas pdf.js
+	   draws covers it entirely once the page has rendered. */
+	background: #fff; /* token-exempt: paper */
+	box-shadow: var(--elevation-sm);
 	flex: 0 0 auto;
 }
 .pdf-page canvas {
@@ -484,7 +484,7 @@ let sharedPdfWorker = null
 	align-items: center;
 	gap: 8px;
 	padding: 40px 12px;
-	color: var(--gray-600, #4b5563);
+	color: var(--ink-gray-6);
 	font-size: 14px;
 }
 .pdf-error {
@@ -492,7 +492,7 @@ let sharedPdfWorker = null
 }
 .pdf-fallback-link,
 .pdf-status a {
-	color: var(--blue-600, #2563eb);
+	color: var(--ink-blue-5);
 	text-decoration: underline;
 }
 .pdf-spin {

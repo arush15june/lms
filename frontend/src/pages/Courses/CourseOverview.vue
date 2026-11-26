@@ -23,11 +23,15 @@
 								<span class="lucide-tag size-4" />
 								<span>{{ course.data.category }}</span>
 							</router-link>
-							<span class="lucide-dot size-5 text-ink-gray-7" />
 						</template>
 						<template v-if="Number(course.data.rating) > 0">
 							<div class="flex items-center gap-1">
-								<LucideStar class="size-4 text-transparent fill-yellow-500" />
+								<span
+									v-if="course.data.category"
+									aria-hidden="true"
+									class="lucide-dot size-5 shrink-0 me-2"
+								/>
+								<LucideStar class="size-4 text-transparent fill-ink-amber-7" />
 								<span class="font-medium text-ink-gray-9">{{
 									formatRating(course.data.rating)
 								}}</span>
@@ -35,22 +39,35 @@
 									({{ formatAmount(course.data.rating_count) }})
 								</span>
 							</div>
-							<span class="lucide-dot size-5 text-ink-gray-7" />
 						</template>
 						<template v-if="course.data.enrollments">
 							<div class="flex items-center gap-1.5">
-								<span class="lucide-users-round size-4" />
 								<span
-									>{{ formatAmount(course.data.enrollments) }}
-									{{ __('Students') }}</span
-								>
+									v-if="course.data.category || Number(course.data.rating) > 0"
+									aria-hidden="true"
+									class="lucide-dot size-5 shrink-0 me-1.5"
+								/>
+								<span class="lucide-users-round size-4" />
+								<span>{{
+									__('{0} students').format(
+										formatAmount(course.data.enrollments)
+									)
+								}}</span>
 							</div>
-							<span class="lucide-dot size-5 text-ink-gray-7" />
 						</template>
 						<div
 							v-if="course.data.instructors?.length"
 							class="flex items-center"
 						>
+							<span
+								v-if="
+									course.data.category ||
+									Number(course.data.rating) > 0 ||
+									course.data.enrollments
+								"
+								aria-hidden="true"
+								class="lucide-dot size-5 shrink-0 me-3"
+							/>
 							<span
 								class="h-6 me-1"
 								:class="{
@@ -59,7 +76,7 @@
 							>
 								<UserAvatar
 									v-for="instructor in course.data.instructors"
-									:key="instructor.name"
+									:key="instructor.username"
 									:user="instructor"
 								/>
 							</span>
@@ -92,22 +109,22 @@
 						<h2 class="text-3xl-semibold text-ink-gray-9">
 							{{ __('Course content') }}
 						</h2>
-						<div class="text-base text-ink-gray-5">
+						<div class="text-base text-ink-gray-6">
 							{{ outlineStats }}
 						</div>
 					</div>
-					<div class="border rounded-md p-2">
+					<div class="border rounded-5 p-2">
 						<SkeletonLoader
 							v-if="outline.loading && !outline.data"
-							variant="list"
-							:count="6"
+							variant="course-outline"
+							:count="10"
 						/>
 						<div
 							v-else-if="!hasCourseContent"
 							class="flex items-center justify-center px-4 py-10 text-center"
 						>
-							<span class="text-sm text-ink-gray-5">
-								{{ __('Course Content coming soon!') }}
+							<span class="text-sm text-ink-gray-6">
+								{{ __('Course content coming soon!') }}
 							</span>
 						</div>
 						<CourseOutline
@@ -124,7 +141,7 @@
 						{{ __('About this course') }}
 					</h2>
 					<div
-						v-html="sanitizeRichHTML(course.data.description)"
+						v-safe-html:rich="course.data.description"
 						class="ProseMirror prose prose-sm max-w-none !whitespace-normal prose-table:table-fixed prose-td:p-2 prose-th:p-2 prose-td:border prose-th:border prose-td:border-outline-gray-2 prose-th:border-outline-gray-2 prose-td:relative prose-th:relative prose-th:bg-surface-gray-2"
 					/>
 				</section>
@@ -149,7 +166,6 @@
 </template>
 
 <script setup lang="ts">
-import { sanitizeRichHTML } from '@/utils/sanitizeRichHTML'
 import { computed, inject, watch } from 'vue'
 import { createResource, Badge } from 'frappe-ui'
 import { formatAmount, formatRating } from '@/utils/'
@@ -209,14 +225,14 @@ const outlineStats = computed(() => {
 	const parts: string[] = []
 	if (chapters.length) {
 		parts.push(
-			`${chapters.length} ${
-				chapters.length === 1 ? __('section') : __('sections')
-			}`
+			chapters.length === 1
+				? __('1 section')
+				: __('{0} sections').format(chapters.length)
 		)
 	}
 	if (lessonCount) {
 		parts.push(
-			`${lessonCount} ${lessonCount === 1 ? __('lesson') : __('lessons')}`
+			lessonCount === 1 ? __('1 lesson') : __('{0} lessons').format(lessonCount)
 		)
 	}
 	return parts.join(' · ')

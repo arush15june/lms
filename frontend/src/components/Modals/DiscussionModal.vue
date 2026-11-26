@@ -1,10 +1,11 @@
 <template>
 	<Dialog
+		v-model:open="open"
 		:title="singularize(props.title)"
 		size="2xl"
 		:actions="[
 			{
-				label: 'Post',
+				label: __('Post'),
 				variant: 'solid',
 				onClick: ({ close }) => submitTopic(close),
 			},
@@ -13,18 +14,26 @@
 		<template #default>
 			<div class="flex flex-col gap-4">
 				<div>
-					<FormControl v-model="topic.title" :label="__('Title')" type="text" />
+					<FormControl
+						v-model="topic.title"
+						:label="__('Title')"
+						type="text"
+						variant="outline"
+					/>
 				</div>
 				<div>
-					<div class="mb-1.5 text-p-sm-medium text-ink-gray-7">
-						{{ __('Details') }}
-					</div>
+					<InputLabel
+						:id="detailsLabelId"
+						class="mb-1.5"
+						:label="__('Details')"
+					/>
 					<RichTextEditor
+						:ariaLabelledby="detailsLabelId"
 						:content="topic.reply"
 						@change="(val) => (topic.reply = val)"
 						:editable="true"
 						:fixedMenu="true"
-						editorClass="prose-sm max-w-none border-b border-x border-outline-elevation-2 bg-surface-gray-2 rounded-b-md py-1 px-2 min-h-[7rem]"
+						minHeight="7rem"
 					/>
 				</div>
 			</div>
@@ -33,14 +42,17 @@
 </template>
 <script setup>
 import { call, Dialog, FormControl, toast } from 'frappe-ui'
-import { reactive } from 'vue'
+import { reactive, useId } from 'vue'
+import { InputLabel } from 'frappe-ui/experimental'
 import { singularize } from '@/utils'
-import { useTelemetry } from 'frappe-ui/frappe'
+import { useTelemetry } from '@framework/ui/telemetry/index'
 import RichTextEditor from '@/components/RichTextEditor.vue'
 
+const open = defineModel('modelValue')
 const topics = defineModel('reloadTopics')
 const emit = defineEmits(['created'])
 const { capture } = useTelemetry()
+const detailsLabelId = useId()
 
 const props = defineProps({
 	title: {
@@ -71,7 +83,9 @@ const submitTopic = (close) => {
 		toast.error(__('Details cannot be empty.'))
 		return
 	}
-	call('frappe.client.insert', {
+	// Returned so the Dialog keeps Post loading, and so disabled, until the
+	// topic and its first reply are saved.
+	return call('frappe.client.insert', {
 		doc: {
 			doctype: 'Discussion Topic',
 			reference_doctype: props.doctype,
@@ -79,9 +93,7 @@ const submitTopic = (close) => {
 			title: topic.title,
 		},
 	})
-		.then((data) => {
-			createReply(data.name, close)
-		})
+		.then((data) => createReply(data.name, close))
 		.catch((err) => {
 			toast.error(err.messages?.[0] || err)
 			console.error(err)
@@ -89,7 +101,7 @@ const submitTopic = (close) => {
 }
 
 const createReply = (topicName, close) => {
-	call('frappe.client.insert', {
+	return call('frappe.client.insert', {
 		doc: {
 			doctype: 'Discussion Reply',
 			topic: topicName,

@@ -8,22 +8,26 @@
 		v-bind="$attrs"
 	>
 		<template v-if="user.open_to === 'Work'" #indicator>
-			<Tooltip :text="__('Open to Work')" placement="right">
-				<div class="rounded-full bg-surface-green-3 w-fit">
+			<Tooltip :text="__('Open to Work')" :side="inlineEndSide()">
+				<div class="rounded-full bg-surface-green-7 w-fit">
 					<span
 						class="lucide-badge-check"
-						:class="'text-ink-base ' + checkSize"
+						:class="'text-white ' + checkSize"
+						aria-hidden="true"
 					/>
+					<span class="sr-only">{{ __('Open to Work') }}</span>
 				</div>
 			</Tooltip>
 		</template>
 		<template v-else-if="user.open_to === 'Hiring'" #indicator>
-			<Tooltip :text="__('Hiring')" placement="right">
-				<div class="rounded-full bg-purple-500 w-fit">
+			<Tooltip :text="__('Hiring')" :side="inlineEndSide()">
+				<div class="rounded-full bg-surface-violet-7 w-fit">
 					<span
-						class="lucide-badge-check"
-						:class="'text-ink-base ' + checkSize"
+						class="lucide-briefcase"
+						:class="'text-white ' + checkSize"
+						aria-hidden="true"
 					/>
+					<span class="sr-only">{{ __('Hiring') }}</span>
 				</div>
 			</Tooltip>
 		</template>
@@ -31,11 +35,12 @@
 </template>
 <script setup lang="ts">
 import { Avatar, Tooltip } from 'frappe-ui'
+import { inlineEndSide } from '@/utils/textDirection'
 import { computed } from 'vue'
 import type { UserInfo } from '@/types'
 
 const props = defineProps<{
-	user?: UserInfo | null
+	user?: Pick<UserInfo, 'full_name' | 'user_image' | 'open_to'> | null
 	size?: string
 }>()
 

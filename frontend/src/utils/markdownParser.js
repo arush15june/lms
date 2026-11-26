@@ -1,6 +1,8 @@
 import { CodeXml } from 'lucide-vue-next'
+import { registerDirectives } from '@/directives'
 import { createApp, h } from 'vue'
 import { escapeHTML } from '@/utils/format'
+import { sanitizeAt } from '@/directives/safeHtmlLevels'
 
 // Language-class hints on pasted code (hljs/Prism/SyntaxHighlighter). Anchored to
 // a class-token boundary so 'language-' matches only as its own class.
@@ -65,19 +67,13 @@ export class Markdown {
 
 	static get toolbox() {
 		const app = createApp({
-			render: () =>
-				h(CodeXml, { size: 18, strokeWidth: 1.5, color: 'black' }),
+			render: () => h(CodeXml, { size: 18, strokeWidth: 1.5 }),
 		})
+		registerDirectives(app)
 
 		const div = document.createElement('div')
 		app.mount(div)
 		return { title: '', icon: div.innerHTML }
-	}
-
-	static get pasteConfig() {
-		return {
-			tags: ['P'],
-		}
 	}
 
 	render() {
@@ -85,7 +81,11 @@ export class Markdown {
 		this.wrapper.classList.add('cdx-block', 'ce-paragraph')
 		this.wrapper.contentEditable = !this.readOnly
 		this.wrapper.dataset.placeholder = this.placeholder
-		this.wrapper.innerHTML = this.text
+		// Lesson bodies are EditorJS JSON, and frappe's sanitize_html returns JSON
+		// untouched (is_json early return), so nothing upstream cleans this text.
+		// v-safe-html cannot reach it either — the block builds its own DOM — so it
+		// calls the same sanitizer directly, at the level lesson content renders at.
+		this.wrapper.innerHTML = sanitizeAt('rich', this.text)
 
 		if (!this.readOnly) {
 			this.wrapper.addEventListener('focus', () =>
@@ -431,9 +431,23 @@ export class Markdown {
 		const text = this.wrapper.textContent.trim()
 
 		if (this._isImage(text)) {
-			this._convertBlock('image', {
-				file: { url: this._extractImage(text).url },
-			})
+			const { url, alt } = this._extractImage(text)
+			this._replaceWithImage({ url, caption: escapeHTML(alt) })
+		}
+	}
+
+	// blocks.convert needs a conversionConfig on the image tool, and Enter has already
+	// moved the caret to a new block, so replace this block by its own index.
+	_replaceWithImage(data) {
+		for (let i = 0; i < this.api.blocks.getBlocksCount(); i++) {
+			if (
+				this.api.blocks
+					.getBlockByIndex(i)
+					?.holder?.contains(this.wrapper)
+			) {
+				this.api.blocks.insert('image', data, {}, i, false, true)
+				return
+			}
 		}
 	}
 

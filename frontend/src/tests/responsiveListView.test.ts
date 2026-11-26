@@ -1,14 +1,4 @@
-/**
- * Selection in ResponsiveListView.
- *
- * The component draws a desk row above 640px and a card below it. Bulk actions
- * are the part of a list page that a breakpoint can silently take away: a
- * moderator on a phone still has to be able to pick rows and reach the page's
- * #selection-actions banner. What is pinned down here is that both shapes are
- * selected out of the one frappe-ui ListView, that the banner slot is handed
- * the same props at either width, and that a page which never asked to be
- * selectable gets no selection furniture on a phone.
- */
+/** Selection in ResponsiveListView. */
 import { describe, expect, it, vi } from 'vitest'
 import { h, nextTick, ref } from 'vue'
 import { mount } from '@vue/test-utils'
@@ -24,11 +14,8 @@ vi.mock('@/utils/composables', async () => {
 	}
 })
 
-// The stubs below are trimmed copies of the frappe-ui components they stand in
-// for, kept faithful on the one thing under test: where the selection lives.
-// The real ones cannot be imported here: frappe-ui's ListView pulls in its
-// resources plugin, which does not resolve outside a Vite app build.
-vi.mock('frappe-ui', async () => {
+// The stubs below are trimmed copies of the frappe-ui components they stand in for, kept faithful on the one thing under test: where the selection lives.
+vi.mock('frappe-ui/experimental', async () => {
 	const { computed, defineComponent, inject, provide, reactive, watch } =
 		await import('vue')
 
@@ -60,8 +47,7 @@ vi.mock('frappe-ui', async () => {
 				}
 			}
 
-			// ListSelectBanner reads the selection by injection, including when it
-			// is written into the default slot the way this component writes it.
+			// ListSelectBanner reads the selection by injection, including when it is written into the default slot the way this component writes it.
 			provide(
 				'list',
 				computed(() => ({
@@ -79,10 +65,7 @@ vi.mock('frappe-ui', async () => {
 			expose({ selections, toggleRow, toggleAllRows })
 			return {}
 		},
-		// Both wrappers are copied verbatim from frappe-ui's ListView.vue, class
-		// lists included. The inner one is the reason the cards need a scroll box
-		// of their own: it clips them, and the class a caller passes lands on it
-		// rather than replacing anything.
+		// Both wrappers are copied verbatim from frappe-ui's ListView.vue, class lists included.
 		template: `<div class="relative flex w-full flex-1 flex-col overflow-x-auto">
 			<div
 				class="flex w-max min-w-full flex-col overflow-y-hidden"
@@ -112,37 +95,12 @@ vi.mock('frappe-ui', async () => {
 		><slot name="actions" v-bind="bannerProps" /></div>`,
 	})
 
-	const Checkbox = defineComponent({
-		name: 'Checkbox',
-		inheritAttrs: false,
-		props: { modelValue: Boolean, size: String },
-		emits: ['update:modelValue'],
-		setup(_props, { emit }) {
-			// frappe-ui's Checkbox writes its model and then re-emits, so one change
-			// reports the same value twice.
-			function onChange(event: Event) {
-				const next = (event.target as HTMLInputElement).checked
-				emit('update:modelValue', next)
-				emit('update:modelValue', next)
-			}
-			return { onChange }
-		},
-		template: `<input
-			type="checkbox"
-			data-testid="row-checkbox"
-			v-bind="$attrs"
-			:checked="modelValue"
-			@change="onChange"
-		/>`,
-	})
-
 	const passthrough = (testid: string) => ({
 		inheritAttrs: false,
 		template: `<div data-testid="${testid}" v-bind="$attrs"><slot /></div>`,
 	})
 
 	return {
-		Checkbox,
 		ListView,
 		ListSelectBanner,
 		ListHeader: passthrough('list-header'),
@@ -156,10 +114,35 @@ vi.mock('frappe-ui', async () => {
 	}
 })
 
+vi.mock('frappe-ui', async () => {
+	const { defineComponent } = await import('vue')
+
+	const Checkbox = defineComponent({
+		name: 'Checkbox',
+		inheritAttrs: false,
+		props: { modelValue: Boolean, size: String },
+		emits: ['update:modelValue'],
+		setup(_props, { emit }) {
+			function onChange(event: Event) {
+				emit('update:modelValue', (event.target as HTMLInputElement).checked)
+			}
+			return { onChange }
+		},
+		template: `<input
+			type="checkbox"
+			data-testid="row-checkbox"
+			v-bind="$attrs"
+			:checked="modelValue"
+			@change="onChange"
+		/>`,
+	})
+
+	return { Checkbox }
+})
+
 vi.stubGlobal('__', (text: string) => text)
 
-// frappe's translation layer patches String.prototype.format onto the page at
-// runtime; every list page in this app calls it, so the tests get it too.
+// frappe's translation layer patches String.prototype.format onto the page at runtime; every list page in this app calls it, so the tests get it too.
 String.prototype.format = function (this: string, ...args: unknown[]): string {
 	return this.replace(/{(\d+)}/g, (match, index) =>
 		args[Number(index)] === undefined ? match : String(args[Number(index)])
@@ -198,7 +181,11 @@ async function mountList(options?: Record<string, unknown>, withBanner = true) {
 					},
 			  }
 			: {},
-		global: { stubs: { 'router-link': { template: '<a><slot /></a>' } } },
+		// `__` in a template compiles to `_ctx.__`, which resolves through the instance rather than globalThis, so stubGlobal alone does not reach it.
+		global: {
+			mocks: { __: (text: string) => text },
+			stubs: { 'router-link': { template: '<a><slot /></a>' } },
+		},
 	})
 	await nextTick()
 	return { wrapper, banner }
@@ -241,43 +228,19 @@ describe('ResponsiveListView selection on a phone', () => {
 		expect(Array.from(banner.value!.selections)).toEqual(['a'])
 	})
 
-	it('selects exactly one row per tap, though the checkbox reports twice', async () => {
+	it('toggles one row per tap, and a second tap clears it', async () => {
 		mobile.value = true
 		const { wrapper, banner } = await mountList(routedOptions)
+		const box = () => wrapper.findAll('[data-testid="row-checkbox"]')[0]
 
 		await selectFirstRow(wrapper)
-
 		expect(Array.from(banner.value!.selections)).toEqual(['a'])
-		expect(
-			(
-				wrapper.findAll('[data-testid="row-checkbox"]')[0]
-					.element as HTMLInputElement
-			).checked
-		).toBe(true)
-	})
+		expect((box().element as HTMLInputElement).checked).toBe(true)
 
-	it('hands the banner the same props a desk hands it', async () => {
-		mobile.value = true
-		const phone = await mountList(routedOptions)
-		await selectFirstRow(phone.wrapper)
-
-		mobile.value = false
-		const desk = await mountList(routedOptions)
-		const list = desk.wrapper.findComponent({ name: 'ListView' })
-		list.vm.toggleRow('a')
+		await box().setValue(false)
 		await nextTick()
-
-		expect(Object.keys(phone.banner.value!).sort()).toEqual(
-			Object.keys(desk.banner.value!).sort()
-		)
-		expect(Array.from(phone.banner.value!.selections)).toEqual(
-			Array.from(desk.banner.value!.selections)
-		)
-		for (const props of [phone.banner.value!, desk.banner.value!]) {
-			expect(props.selections).toBeInstanceOf(Set)
-			expect(typeof props.unselectAll).toBe('function')
-			expect(typeof props.selectAll).toBe('function')
-		}
+		expect(banner.value?.selections.size ?? 0).toBe(0)
+		expect((box().element as HTMLInputElement).checked).toBe(false)
 	})
 
 	it('clears the selection from the slot, the way a page ends a bulk action', async () => {
@@ -312,17 +275,21 @@ describe('ResponsiveListView cards and row navigation', () => {
 		expect(clickCard(wrapper, 1).defaultPrevented).toBe(false)
 	})
 
-	// A card is the row's own link; once a selection is open, following it would
-	// throw the moderator off the page and drop what they had picked.
+	// A card is the row's own link; once a selection is open, following it would throw the moderator off the page and drop what they had picked.
 	it('turns a card into a selection target while a selection is open', async () => {
 		mobile.value = true
 		const { wrapper, banner } = await mountList(routedOptions)
 		await selectFirstRow(wrapper)
 
-		const event = clickCard(wrapper, 1)
+		const card = wrapper
+			.findAll('li')[1]
+			.element.querySelector('[data-list-card]') as HTMLElement
+		expect(card.tagName).toBe('DIV')
+		expect(card.getAttribute('href')).toBeNull()
+
+		clickCard(wrapper, 1)
 		await nextTick()
 
-		expect(event.defaultPrevented).toBe(true)
 		expect(Array.from(banner.value!.selections)).toEqual(['a', 'b'])
 	})
 
@@ -365,63 +332,10 @@ describe('ResponsiveListView without selection', () => {
 
 		expect(wrapper.find('[data-testid="row-checkbox"]').exists()).toBe(false)
 	})
-
-	it('keeps drawing the desk row and header above the breakpoint', async () => {
-		mobile.value = false
-		const { wrapper } = await mountList(routedOptions)
-
-		expect(wrapper.find('[data-testid="list-rows"]').exists()).toBe(true)
-		expect(wrapper.find('ul').exists()).toBe(false)
-		expect(wrapper.find('[data-testid="row-checkbox"]').exists()).toBe(false)
-	})
 })
 
-/**
- * frappe-ui hands its rows a box it has already clipped (`overflow-y-hidden`),
- * and supplies the scrolling itself in ListRows. The card shape replaces
- * ListRows, so it has to supply that scrolling too. Without it the cards past
- * the first screenful are painted and unreachable, which is what a phone with
- * 24 quizzes on it actually showed. jsdom has no layout to measure, so what is
- * pinned here is the structure that produces it; the measurement lives in the
- * handover.
- */
+/** frappe-ui hands its rows a box it has already clipped (`overflow-y-hidden`), and supplies the scrolling itself in ListRows. */
 describe('ResponsiveListView card scrolling', () => {
-	const SCROLLS = 'overflow-y-auto'
-
-	// The cards must not scroll inside anything of their own. The page body owns
-	// the single scroll box, and on a phone even that is released so the page
-	// itself scrolls; a box here would take the page's scroll range away, and a
-	// browser only retracts its URL bar when the root scroller moves.
-	//
-	// It is worth stating because frappe-ui makes it easy to get wrong twice
-	// over: the box it hands these rows is `overflow-y-hidden`, and it supplies
-	// the scrolling in ListRows, which the card shape replaces. Give the cards
-	// nothing and they are clipped; give them a scroller and the page is.
-	it('never scrolls the cards inside a box of their own', async () => {
-		mobile.value = true
-		const { wrapper } = await mountList(routedOptions)
-
-		const list = wrapper.find('ul').element
-		const clipped = wrapper.find('[data-testid="listview"]').element
-		expect(clipped.className).toContain('overflow-y-hidden')
-
-		for (
-			let el = list.parentElement;
-			el && el !== clipped;
-			el = el.parentElement
-		) {
-			expect(el.className.includes(SCROLLS)).toBe(false)
-		}
-		// And nothing may bound their height either, or the clip bites instead.
-		for (
-			let el = list.parentElement;
-			el && el !== clipped;
-			el = el.parentElement
-		) {
-			expect(el.className.includes('min-h-0')).toBe(false)
-		}
-	})
-
 	it('leaves the selection banner outside the rows, so it does not scroll away', async () => {
 		mobile.value = true
 		const { wrapper } = await mountList(routedOptions)

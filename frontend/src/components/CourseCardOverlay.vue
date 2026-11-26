@@ -1,5 +1,5 @@
 <template>
-	<div class="border-2 rounded-md min-w-80 max-w-sm">
+	<div class="border-2 rounded-5 min-w-80 max-w-sm">
 		<VideoPreview
 			:video-link="course.data?.video_link"
 			:fallback-image="course.data?.image"
@@ -10,8 +10,15 @@
 			</div>
 			<div v-if="!readOnlyMode">
 				<div v-if="course.data?.membership" class="space-y-2 mb-8">
-					<router-link
-						:to="{
+					<ProgressBar :progress="progress" :label="__('Course progress')" />
+					<div v-if="lessonCounts.total" class="text-p-sm text-ink-gray-7">
+						{{ lessonsCompletedLabel }}
+					</div>
+					<Button
+						variant="solid"
+						size="md"
+						class="w-full"
+						:route="{
 							name: 'Lesson',
 							params: {
 								courseName: course.data?.name,
@@ -24,20 +31,21 @@
 							},
 						}"
 					>
-						<Button variant="solid" size="md" class="w-full">
-							<template #prefix>
-								<span class="lucide-book-text size-4" />
-							</template>
-							<span>
-								{{ __('Continue Learning') }}
-							</span>
-						</Button>
-					</router-link>
+						<template #prefix>
+							<span class="lucide-book-text size-4" />
+						</template>
+						<span>
+							{{ progress ? __('Continue Learning') : __('Start Learning') }}
+						</span>
+					</Button>
 					<CertificationLinks :courseName="course.data.name" class="w-full" />
 				</div>
-				<router-link
+				<Button
 					v-else-if="course.data?.paid_course && !isAdmin"
-					:to="{
+					variant="solid"
+					size="md"
+					class="w-full mb-8 text-p-base-medium"
+					:route="{
 						name: 'Billing',
 						params: {
 							type: 'course',
@@ -45,29 +53,24 @@
 						},
 					}"
 				>
-					<Button
-						variant="solid"
-						size="md"
-						class="w-full mb-8 text-p-base-medium"
-					>
-						<template #prefix>
-							<span class="lucide-credit-card size-4" />
-						</template>
-						<span>
-							{{ __('Buy this course') }}
-						</span>
-					</Button>
-				</router-link>
-				<Badge
+					<template #prefix>
+						<span class="lucide-credit-card size-4" />
+					</template>
+					<span>
+						{{ __('Buy this course') }}
+					</span>
+				</Button>
+				<Alert
 					v-else-if="course.data?.disable_self_learning && !isAdmin"
-					theme="blue"
-					size="lg"
 					class="mb-4"
-				>
-					{{ __('Contact the Administrator to enroll for this course') }}
-				</Badge>
+					:icon="false"
+					:description="
+						__('Contact the Administrator to enroll for this course')
+					"
+				/>
 				<Button
 					v-else-if="!isAdmin"
+					:loading="enrolling"
 					@click="enrollStudent()"
 					variant="solid"
 					class="w-full mb-8"
@@ -82,6 +85,7 @@
 				</Button>
 				<Button
 					v-if="canGetCertificate"
+					:loading="certificate.loading"
 					@click="fetchCertificate()"
 					variant="subtle"
 					class="w-full mt-2"
@@ -102,7 +106,7 @@
 					class="flex items-center gap-3 text-ink-gray-8"
 				>
 					<span class="lucide-users size-4 shrink-0 text-ink-gray-7" />
-					<span>{{ enrolledLabel }} {{ __('enrolled') }}</span>
+					<span>{{ __('{0} enrolled').format(enrolledLabel) }}</span>
 				</div>
 				<div
 					v-if="course.data?.video_link"
@@ -117,8 +121,11 @@
 				>
 					<span class="lucide-book-open size-4 shrink-0 text-ink-gray-7" />
 					<span>
-						{{ course.data?.lessons }}
-						{{ course.data?.lessons === 1 ? __('Lesson') : __('Lessons') }}
+						{{
+							course.data?.lessons === 1
+								? __('1 lesson')
+								: __('{0} lessons').format(course.data?.lessons ?? 0)
+						}}
 					</span>
 				</div>
 				<div
@@ -127,11 +134,10 @@
 				>
 					<span class="lucide-help-circle size-4 shrink-0 text-ink-gray-7" />
 					<span>
-						{{ course.data?.quiz_count }}
 						{{
 							course.data?.quiz_count === 1
-								? __('Quiz topic')
-								: __('Quiz topics')
+								? __('1 quiz topic')
+								: __('{0} quiz topics').format(course.data?.quiz_count ?? 0)
 						}}
 					</span>
 				</div>
@@ -147,24 +153,23 @@
 	</div>
 </template>
 <script setup lang="ts">
-import { computed, inject } from 'vue'
-import { Badge, Button, call, createResource, toast } from 'frappe-ui'
+import { computed, inject, ref, watch } from 'vue'
+import { Alert, Button, call, createResource, toast } from 'frappe-ui'
+import type { FrappeResourceError } from 'frappe-ui'
+import { resourceErrorMessage } from '@/utils/resource'
 import { useRouter } from 'vue-router'
 import CertificationLinks from '@/components/CertificationLinks.vue'
+import ProgressBar from '@/components/ProgressBar.vue'
 import VideoPreview from '@/components/VideoPreview.vue'
-import { useTelemetry } from 'frappe-ui/frappe'
-import type {
-	CourseDetails,
-	CourseInstructorInfo,
-	Resource,
-	SessionUser,
-} from '@/types'
+import { openExternal } from '@/utils/openExternal'
+import { redirectToLogin } from '@/utils/login'
+import type { CourseDetails, Resource, SessionUser } from '@/types'
+import { isInstructorOf } from '@/utils/instructors'
 
 const router = useRouter()
 const user = inject<SessionUser>('$user')!
 const readOnlyMode = (window as Window & { read_only_mode?: boolean })
 	.read_only_mode
-const { capture } = useTelemetry()
 
 const props = withDefaults(
 	defineProps<{
@@ -173,16 +178,20 @@ const props = withDefaults(
 	{}
 )
 
+const enrolling = ref(false)
+
 function enrollStudent() {
+	if (enrolling.value) return
 	if (!user.data) {
 		toast.warning(__('You need to login first to enroll for this course'))
 		setTimeout(() => {
-			window.location.href = `/login?redirect-to=${window.location.pathname}`
+			redirectToLogin()
 		}, 500)
 		return
 	}
 	const courseName = props.course.data?.name
 	if (!courseName) return
+	enrolling.value = true
 	call('frappe.client.insert', {
 		doc: {
 			doctype: 'LMS Enrollment',
@@ -191,7 +200,6 @@ function enrollStudent() {
 		},
 	})
 		.then(() => {
-			capture('enrolled_in_course', { course: courseName })
 			toast.success(__('You have been enrolled in this course'))
 			setTimeout(() => {
 				router.push({
@@ -204,22 +212,17 @@ function enrollStudent() {
 				})
 			}, 1000)
 		})
-		.catch((err: { messages?: string[] } | string) => {
-			const msg = typeof err === 'string' ? err : err.messages?.[0] ?? 'Error'
+		.catch((err: FrappeResourceError) => {
+			// Reset only on failure: success redirects after a delay.
+			enrolling.value = false
+			const msg = resourceErrorMessage(err, 'Error')
 			toast.warning(__(msg))
 			console.error(err)
 		})
 }
 
-const is_instructor = (): boolean => {
-	let user_is_instructor = false
-	props.course.data?.instructors.forEach((instructor: CourseInstructorInfo) => {
-		if (!user_is_instructor && instructor.name == user.data?.name) {
-			user_is_instructor = true
-		}
-	})
-	return user_is_instructor
-}
+const is_instructor = (): boolean =>
+	isInstructorOf(props.course.data?.instructors, user.data?.username)
 
 const priceLabel = computed<string>(() => {
 	if (props.course.data?.paid_course) return props.course.data?.price || ''
@@ -244,6 +247,42 @@ const hasCourseStats = computed<boolean>(() =>
 	)
 )
 
+const progress = computed<number>(
+	() => props.course.data?.membership?.progress ?? 0
+)
+
+// The stored progress lags lesson edits, so count the outline's completed flags.
+const outline = createResource({
+	url: 'lms.lms.utils.get_course_outline',
+	cache: ['course_outline_student', props.course.data?.name, 'progress'],
+	makeParams() {
+		return { course: props.course.data?.name, progress: true }
+	},
+}) as Resource<{ lessons?: { is_complete?: boolean }[] }[] | null>
+
+watch(
+	() => props.course.data?.membership && props.course.data.name,
+	(name) => {
+		if (name) outline.reload()
+	},
+	{ immediate: true }
+)
+
+const lessonCounts = computed(() => {
+	const lessons = (outline.data || []).flatMap((c) => c.lessons || [])
+	return {
+		total: lessons.length,
+		completed: lessons.filter((l) => l.is_complete).length,
+	}
+})
+
+const lessonsCompletedLabel = computed<string>(() =>
+	__('{0} of {1} lessons completed').format(
+		lessonCounts.value.completed,
+		lessonCounts.value.total
+	)
+)
+
 const canGetCertificate = computed<boolean>(() => {
 	return Boolean(
 		props.course.data?.enable_certification &&
@@ -259,16 +298,16 @@ const certificate = createResource({
 		}
 	},
 	onSuccess(data: { name: string; template: string }) {
-		window.open(
+		openExternal(
 			`/api/method/frappe.utils.print_format.download_pdf?doctype=LMS+Certificate&name=${
 				data.name
-			}&format=${encodeURIComponent(data.template)}`,
-			'_blank'
+			}&format=${encodeURIComponent(data.template)}&no_letterhead=1`
 		)
 	},
 }) as Resource<{ name: string; template: string } | null>
 
 const fetchCertificate = () => {
+	if (certificate.loading) return
 	certificate.submit({
 		course: props.course.data?.name,
 		member: user.data?.name,

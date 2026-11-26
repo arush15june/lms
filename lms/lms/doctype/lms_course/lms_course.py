@@ -7,7 +7,9 @@ import frappe
 from frappe import _
 from frappe.desk.doctype.notification_log.notification_log import make_notification_logs
 from frappe.model.document import Document
-from frappe.utils import cint, flt, today
+from frappe.utils import cint, comma_and, escape_html, flt, today
+
+from lms.lms.doctype.course_lesson.course_lesson import get_valid_question_count
 
 from ...utils import (
 	generate_slug,
@@ -16,19 +18,38 @@ from ...utils import (
 	get_lesson_count,
 	get_lms_route,
 	update_payment_record,
+	validate_attachable_file,
 	validate_image,
+)
+
+# Rows that die with the course; each one links it, so a leftover blocks the delete.
+COURSE_OWNED_DOCTYPES = (
+	"LMS Enrollment",
+	"LMS Course Progress",
+	"LMS Video Watch Duration",
+	"LMS Certificate",
+	"LMS Certificate Request",
+	"LMS Certificate Evaluation",
+	"LMS Course Interest",
+	"LMS Course Mentor Mapping",
+	"Batch Course",
+	"LMS Course Review",
+	"Related Courses",
 )
 
 
 class LMSCourse(Document):
 	def validate(self):
 		self.validate_published()
+		self.warn_quizzes_without_questions()
 		self.validate_instructors()
+		self.validate_duplicate_instructors()
 		self.validate_video_link()
 		self.validate_status()
 		self.validate_payments_app()
 		self.validate_certification()
 		self.validate_amount_and_currency()
+		validate_attachable_file(self, "image")
 		self.image = validate_image(self.image)
 		self.validate_card_gradient()
 
@@ -38,17 +59,34 @@ class LMSCourse(Document):
 		if self.is_new() or self.has_value_changed("published") or not self.published_on:
 			self.published_on = today()
 
+	def warn_quizzes_without_questions(self):
+		"""Learners pass these quizzes by default, so tell the instructor on publish."""
+		if not self.published or not (self.is_new() or self.has_value_changed("published")):
+			return
+		quizzes = get_quizzes_without_questions(self.name)
+		if not quizzes:
+			return
+		self.set_onload("quizzes_without_questions", quizzes)
+		frappe.msgprint(
+			_("These quizzes have no questions, so learners skip them: {0}").format(
+				comma_and([escape_html(title) for title in quizzes])
+			),
+			title=_("Quizzes without questions"),
+			indicator="orange",
+		)
+
 	def validate_instructors(self):
 		if self.is_new() and not self.instructors:
-			frappe.get_doc(
-				{
-					"doctype": "Course Instructor",
-					"instructor": self.owner,
-					"parent": self.name,
-					"parentfield": "instructors",
-					"parenttype": "LMS Course",
-				}
-			).save(ignore_permissions=True)
+			self.append("instructors", {"instructor": self.owner})
+
+	def validate_duplicate_instructors(self):
+		instructors = [row.instructor for row in self.instructors]
+		duplicates = {instructor for instructor in instructors if instructors.count(instructor) > 1}
+		if len(duplicates):
+			full_name = frappe.db.get_value("User", next(iter(duplicates)), "full_name")
+			frappe.throw(
+				_("Instructor {0} has already been added to this course.").format(frappe.bold(full_name))
+			)
 
 	def validate_video_link(self):
 		# Store video_link exactly as entered: a YouTube/Vimeo link or an uploaded
@@ -112,12 +150,45 @@ class LMSCourse(Document):
 		if not self.upcoming and self.has_value_changed("upcoming"):
 			self.send_email_to_interested_users()
 
+	def on_trash(self):
+		for doctype in COURSE_OWNED_DOCTYPES:
+			frappe.db.delete(doctype, {"course": self.name})
+		self._remove_from_programs()
+		self._unlink_authored_work()
+		self._delete_outline()
+
+	def _remove_from_programs(self):
+		# Child rows fire no doc_events and the program is not saved, so recount here.
+		programs = frappe.get_all(
+			"LMS Program Course", {"course": self.name, "parenttype": "LMS Program"}, pluck="parent"
+		)
+		frappe.db.delete("LMS Program Course", {"course": self.name})
+		for program in set(programs):
+			count = frappe.db.count("LMS Program Course", {"parent": program, "parenttype": "LMS Program"})
+			frappe.db.set_value("LMS Program", program, "course_count", count)
+
+	def _unlink_authored_work(self):
+		"""Authored assessments and graded work outlive the course."""
+		frappe.db.set_value("LMS Quiz", {"course": self.name}, {"course": None, "lesson": None})
+		frappe.db.set_value("LMS Quiz Submission", {"course": self.name}, "course", None)
+		frappe.db.set_value(
+			"LMS Assignment Submission", {"course": self.name}, {"course": None, "lesson": None}
+		)
+		frappe.db.set_value("LMS Assignment", {"course": self.name}, "course", None)
+
+	def _delete_outline(self):
+		for chapter in frappe.get_all("Course Chapter", {"course": self.name}, pluck="name"):
+			# nosemgrep: lms-unjustified-ignore-permissions - the course delete was authorised; its chapters go with it
+			frappe.delete_doc("Course Chapter", chapter, ignore_permissions=True)
+
 	def on_payment_authorized(self, payment_status):
 		if payment_status in ["Authorized", "Completed"]:
 			update_payment_record("LMS Course", self.name)
 
 	def send_email_to_interested_users(self):
-		interested_users = frappe.get_all("LMS Course Interest", {"course": self.name}, ["name", "user"])
+		interested_users = frappe.get_all(
+			"LMS Course Interest", {"course": self.name, "email_sent": 0}, ["name", "user"]
+		)
 		subject = self.title + " is available!"
 		args = {
 			"title": self.title,
@@ -127,16 +198,25 @@ class LMSCourse(Document):
 		}
 
 		for user in interested_users:
-			args["first_name"] = frappe.db.get_value("User", user.user, "first_name")
-			email_args = frappe._dict(
-				recipients=user.user,
-				subject=subject,
-				header=[subject, "green"],
-				template="lms_course_interest",
-				args=args,
-				now=True,
-			)
-			frappe.enqueue(method=frappe.sendmail, queue="short", timeout=300, is_async=True, **email_args)
+			# sendmail only writes the Email Queue row, so the email commits or rolls
+			# back together with email_sent below.
+			try:
+				frappe.sendmail(
+					recipients=user.user,
+					subject=subject,
+					header=[subject, "green"],
+					template="lms_course_interest",
+					args={**args, "first_name": frappe.db.get_value("User", user.user, "first_name")},
+				)
+			except frappe.OutgoingEmailError:
+				# No outgoing email account: launch the course anyway and leave the
+				# remaining users unmarked, so a later launch emails them.
+				frappe.log_error(
+					title=f"Could not email interested users about {self.name}",
+					reference_doctype=self.doctype,
+					reference_name=self.name,
+				)
+				return
 			frappe.db.set_value("LMS Course Interest", user.name, "email_sent", True)
 
 	def autoname(self):
@@ -145,6 +225,29 @@ class LMSCourse(Document):
 
 	def __repr__(self):
 		return f"<Course#{self.name}>"
+
+
+def get_quizzes_without_questions(course: str) -> list[str]:
+	"""Titles of quizzes placed in the course's lessons that have no valid question."""
+	placement = frappe.qb.DocType("LMS Lesson Assessment")
+	lesson = frappe.qb.DocType("Course Lesson")
+	quiz = frappe.qb.DocType("LMS Quiz")
+	placed = (
+		frappe.qb.from_(placement)
+		.join(lesson)
+		.on(lesson.name == placement.parent)
+		.join(quiz)
+		.on(quiz.name == placement.assessment_name)
+		.where(
+			(lesson.course == course)
+			& (placement.parenttype == "Course Lesson")
+			& (placement.assessment_type == "LMS Quiz")
+			& (placement.instructor_only == 0)
+		)
+		.select(quiz.name, quiz.title)
+		.distinct()
+	).run(as_dict=True)
+	return [row.title for row in placed if not get_valid_question_count(row.name)]
 
 
 def send_notification_for_published_courses():

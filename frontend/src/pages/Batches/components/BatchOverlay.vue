@@ -1,5 +1,5 @@
 <template>
-	<div v-if="batch.data" class="border-2 rounded-md lg:w-72">
+	<div v-if="batch.data" class="border-2 rounded-5 lg:w-72">
 		<VideoPreview
 			:video-link="batch.data.video_link"
 			:fallback-image="batch.data.image"
@@ -16,9 +16,9 @@
 						: 'w-fit mb-4'
 				"
 				:label="
-					batch.data.seats_left +
-					' ' +
-					(batch.data.seats_left > 1 ? __('Seats Left') : __('Seat Left'))
+					batch.data.seats_left > 1
+						? __('{0} seats left').format(batch.data.seats_left)
+						: __('1 seat left')
 				"
 			/>
 			<Badge
@@ -40,16 +40,19 @@
 				class="flex items-center mb-3 text-ink-gray-7"
 			>
 				<span class="lucide-book-open h-4 w-4 me-2" />
-				<span> {{ batch.data.courses.length }} {{ __('Courses') }} </span>
+				<span>{{ __('{0} courses').format(batch.data.courses.length) }}</span>
 			</div>
-			<DateRange
-				:startDate="batch.data.start_date"
-				:endDate="batch.data.end_date"
-				class="mb-3"
-			/>
+			<div class="flex items-center mb-3 text-ink-gray-7">
+				<span class="lucide-calendar h-4 w-4 me-2" />
+				<span>
+					{{
+						getFormattedDateRange(batch.data.start_date, batch.data.end_date)
+					}}
+				</span>
+			</div>
 			<div class="flex items-center mb-3 text-ink-gray-7">
 				<span class="lucide-clock h-4 w-4 me-2" />
-				<span dir="ltr">
+				<span dir="auto">
 					{{ formatTime(batch.data.start_time) }} -
 					{{ formatTime(batch.data.end_time) }}
 				</span>
@@ -67,37 +70,35 @@
 			</div>
 
 			<div v-if="!readOnlyMode && !canAccessBatch">
-				<router-link
-					:to="{
-						name: 'Billing',
-						params: {
-							type: 'batch',
-							name: batch.data.name,
-						},
-					}"
+				<Button
 					v-if="
 						batch.data.paid_batch &&
-						batch.data.seats_left > 0 &&
+						hasSeatsLeft &&
 						batch.data.accept_enrollments
 					"
+					class="w-full mt-4"
+					variant="solid"
+					:route="{
+						name: 'Billing',
+						params: { type: 'batch', name: batch.data.name },
+					}"
 				>
-					<Button class="w-full mt-4" variant="solid">
-						<template #prefix>
-							<span class="lucide-credit-card size-4" />
-						</template>
-						<span>
-							{{ __('Register Now') }}
-						</span>
-					</Button>
-				</router-link>
+					<template #prefix>
+						<span class="lucide-credit-card size-4" />
+					</template>
+					<span>
+						{{ __('Register Now') }}
+					</span>
+				</Button>
 				<Button
 					variant="solid"
 					class="w-full mt-2"
 					v-else-if="
 						batch.data.allow_self_enrollment &&
-						batch.data.seats_left &&
+						hasSeatsLeft &&
 						batch.data.accept_enrollments
 					"
+					:loading="enroll.loading"
 					@click="enrollInBatch()"
 				>
 					<template #prefix>
@@ -105,16 +106,35 @@
 					</template>
 					{{ __('Enroll Now') }}
 				</Button>
+				<Badge
+					v-else-if="!batch.data.accept_enrollments"
+					theme="blue"
+					size="lg"
+					class="mt-4"
+					:label="__('Enrollment for this batch is closed')"
+				/>
+				<Alert
+					v-else-if="hasSeatsLeft"
+					class="mt-4"
+					:icon="false"
+					:description="
+						__('Contact the Administrator to enroll for this batch')
+					"
+				/>
 			</div>
 		</div>
 	</div>
 </template>
 <script setup>
 import { inject, computed } from 'vue'
-import { Badge, Button, createResource, toast } from 'frappe-ui'
-import { formatNumberIntoCurrency, formatTime } from '@/utils'
+import { Alert, Badge, Button, createResource, toast } from 'frappe-ui'
+import {
+	formatNumberIntoCurrency,
+	formatTime,
+	getFormattedDateRange,
+} from '@/utils'
 import { formatTimezone, nextOccurrence } from '@/utils/timezone'
-import DateRange from '@/components/Common/DateRange.vue'
+import { redirectToLogin } from '@/utils/login'
 import VideoPreview from '@/components/VideoPreview.vue'
 
 const user = inject('$user')
@@ -137,8 +157,9 @@ const enroll = createResource({
 })
 
 const enrollInBatch = () => {
+	if (enroll.loading) return
 	if (!user.data) {
-		window.location.href = `/login?redirect-to=/batches/${props.batch.data.name}`
+		redirectToLogin()
 		return
 	}
 	enroll.submit(
@@ -159,10 +180,12 @@ const enrollInBatch = () => {
 	)
 }
 
+const hasSeatsLeft = computed(() => {
+	return !props.batch.data?.seat_count || props.batch.data.seats_left > 0
+})
+
 const isStudent = computed(() => {
-	return user.data
-		? props.batch.data?.students?.includes(user.data?.name)
-		: false
+	return user.data ? Boolean(props.batch.data?.is_student) : false
 })
 
 const isModerator = computed(() => {
@@ -177,7 +200,14 @@ const canAccessBatch = computed(() => {
 	if (!user.data) {
 		return false
 	}
-	return isModerator.value || isStudent.value || isEvaluator.value
+	// can_manage is per-batch: a Course Creator only manages a batch they are
+	// tagged an instructor/evaluator on, unlike the global isModerator/isEvaluator.
+	return (
+		isModerator.value ||
+		isStudent.value ||
+		isEvaluator.value ||
+		Boolean(props.batch.data?.can_manage)
+	)
 })
 
 const isAdmin = computed(() => {

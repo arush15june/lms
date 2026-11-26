@@ -4,7 +4,7 @@
 			<div class="text-ink-gray-9 font-semibold">
 				{{ __('Courses') }}
 			</div>
-			<Button v-if="isAdmin()" @click="openCourseModal()">
+			<Button v-if="isAdmin()" @click="openCourseForm()">
 				<template #prefix>
 					<span class="lucide-plus h-4 w-4" />
 				</template>
@@ -13,43 +13,50 @@
 		</div>
 		<div v-if="courses.data?.length" class="text-sm">
 			<ResponsiveListView
+				docked-banner
 				:columns="courseColumns"
 				:rows="courses.data"
 				row-key="name"
-				class="sm:border sm:rounded-lg"
+				class="sm:border sm:rounded-6"
 				:options="listOptions"
 			>
 				<template #selection-actions="{ unselectAll, selections }">
 					<Button
 						variant="ghost"
-						class="text-p-base-medium"
 						:label="__('Delete selected courses')"
+						:loading="courses.delete.loading"
 						@click="removeCourses(selections, unselectAll)"
 					>
-						<span class="lucide-trash-2 h-4 w-4" />
+						<template #icon>
+							<span class="lucide-trash-2 size-4" />
+						</template>
 					</Button>
 				</template>
 			</ResponsiveListView>
 		</div>
-		<div v-else class="text-ink-gray-7">
-			{{ __('No courses added to this batch') }}
-		</div>
-		<BatchCourseModal
-			v-model="showCourseModal"
-			:batch="batch.data?.name"
-			v-model:courses="courses"
+		<SectionEmptyState
+			v-else
+			icon="lucide-book-open"
+			:message="
+				__(
+					'Add the courses this batch works through. Students get access to each one when they enroll.'
+				)
+			"
 		/>
 	</div>
 </template>
 <script setup>
-import { computed, ref, inject } from 'vue'
-import BatchCourseModal from '@/components/Modals/BatchCourseModal.vue'
+import SectionEmptyState from '@/components/SectionEmptyState.vue'
+import { computed, inject } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { openBatchForm } from '@/composables/useBatchForms'
 import ResponsiveListView from '@/components/ResponsiveListView.vue'
 import { createListResource, Button, toast } from 'frappe-ui'
 const readOnlyMode = window.read_only_mode
 
-const showCourseModal = ref(false)
 const user = inject('$user')
+const route = useRoute()
+const router = useRouter()
 
 const props = defineProps({
 	batch: {
@@ -68,10 +75,13 @@ const courses = createListResource({
 	parent: 'LMS Batch',
 	orderBy: 'idx',
 	auto: true,
+	// Named so BatchCourseForm can reload it through getCachedListResource
+	// after inserting. Keyed by batch, because BatchDetail is per-batch.
+	cache: ['batchCourses', props.batch.data?.name],
 })
 
-const openCourseModal = () => {
-	showCourseModal.value = true
+const openCourseForm = () => {
+	openBatchForm(router, 'NewBatchCourse', props.batch.data?.name, route.hash)
 }
 
 const courseColumns = [
@@ -95,7 +105,10 @@ const listOptions = computed(() => ({
 	}),
 }))
 
+// One delete resource runs the deletes back to back. Its loading drops only
+// between microtasks, so no click lands between two deletes.
 const removeCourses = async (selections, unselectAll) => {
+	if (courses.delete.loading) return
 	for (const course of selections) {
 		await courses.delete.submit(course)
 	}
@@ -108,6 +121,10 @@ const isAdmin = () => {
 	if (readOnlyMode) {
 		return false
 	}
-	return user.data?.is_moderator || user.data?.is_evaluator
+	return (
+		user.data?.is_moderator ||
+		user.data?.is_evaluator ||
+		Boolean(props.batch.data?.can_manage)
+	)
 }
 </script>

@@ -10,8 +10,10 @@
 		:has-next-page="applications.hasNextPage"
 		:list-options="{ showTooltip: false, selectable: false }"
 		v-model:page-length="pageLength"
-		empty-name="Job Applications"
+		:empty-name="__('Job Applications')"
 		empty-icon="lucide-briefcase"
+		:empty-title="emptyState?.title"
+		:empty-description="emptyState?.description"
 		@load-more="applications.next()"
 	>
 		<template #filters>
@@ -41,7 +43,9 @@
 				:options="getActionOptions(row)"
 			>
 				<Button variant="ghost" :label="__('More actions')">
-					<span class="lucide-more-horizontal size-4" />
+					<template #icon>
+						<span class="lucide-more-horizontal size-4" />
+					</template>
 				</Button>
 			</Dropdown>
 			<div
@@ -57,44 +61,40 @@
 	</ListPage>
 
 	<Dialog
-		v-model="showEmailModal"
+		v-model:open="showEmailModal"
 		:title="__('Send Email to {0}').format(selectedApplicant?.full_name)"
 		size="lg"
 		:actions="[
 			{
 				label: __('Send'),
 				variant: 'solid',
-				onClick: (close) => sendEmail(close),
+				onClick: ({ close }) => sendEmail(close),
 			},
 		]"
 	>
-		<template #default>
-			<div class="space-y-4">
-				<FormControl
-					v-model="emailForm.subject"
-					:label="__('Subject')"
-					:placeholder="__('Enter email subject')"
-					required
+		<div class="space-y-4">
+			<FormControl
+				v-model="emailForm.subject"
+				:label="__('Subject')"
+				:placeholder="__('Enter email subject')"
+				required
+			/>
+			<div>
+				<InputLabel
+					:id="messageLabelId"
+					:label="__('Message')"
+					class="mb-1.5"
 				/>
-				<FormControl
-					v-model="emailForm.replyTo"
-					:label="__('Reply To')"
-					:placeholder="__('Enter reply to email')"
+				<RichTextEditor
+					:ariaLabelledby="messageLabelId"
+					:content="emailForm.message"
+					@change="(val) => (emailForm.message = val)"
+					:editable="true"
+					:fixedMenu="true"
+					minHeight="7rem"
 				/>
-				<div>
-					<div class="text-sm text-ink-gray-5 mb-1">
-						{{ __('Message') }}
-					</div>
-					<RichTextEditor
-						:content="emailForm.message"
-						@change="(val) => (emailForm.message = val)"
-						:editable="true"
-						:fixedMenu="true"
-						editorClass="prose-sm max-w-none border-b border-x border-outline-elevation-2 bg-surface-gray-2 rounded-b-md py-1 px-2 min-h-[7rem]"
-					/>
-				</div>
 			</div>
-		</template>
+		</div>
 	</Dialog>
 </template>
 
@@ -102,7 +102,6 @@
 import {
 	Avatar,
 	Button,
-	call,
 	Dialog,
 	Dropdown,
 	FormControl,
@@ -111,21 +110,24 @@ import {
 	usePageMeta,
 	toast,
 } from 'frappe-ui'
-import { computed, inject, ref, reactive, watch } from 'vue'
+import { computed, inject, ref, reactive, useId, watch } from 'vue'
+import { InputLabel } from 'frappe-ui/experimental'
 import { sessionStore } from '../stores/session'
-import ListPage from '@/components/Layouts/ListPage.vue'
+import ListPage from '@/components/Layouts/pages/ListPage.vue'
 import RichTextEditor from '@/components/RichTextEditor.vue'
+import { openExternal } from '@/utils/openExternal'
+import { submitResource } from '@/utils/resource'
 
 const dayjs = inject('$dayjs')
 const { brand } = sessionStore()
 const showEmailModal = ref(false)
+const messageLabelId = useId()
 const selectedApplicant = ref(null)
 const search = ref('')
 const pageLength = ref(24)
 const emailForm = reactive({
 	subject: '',
 	message: '',
-	replyTo: '',
 })
 
 const props = defineProps({
@@ -137,7 +139,7 @@ const props = defineProps({
 
 const applications = createListResource({
 	doctype: 'LMS Job Application',
-	fields: ['name', 'user', 'creation', 'resume', 'job_title'],
+	fields: ['name', 'creation', 'resume', 'job_title'],
 	filters: {
 		job: props.job,
 	},
@@ -153,7 +155,7 @@ watch(pageLength, (value) => {
 const users = createResource({
 	url: 'lms.lms.api.get_application_users',
 	makeParams: () => ({
-		user_names: (applications.data || []).map((a) => a.user),
+		applications: (applications.data || []).map((a) => a.name),
 	}),
 })
 
@@ -175,7 +177,7 @@ const totalApplications = createResource({
 	auto: true,
 	cache: ['totalApplications', props.job],
 	onError(err) {
-		toast.error(err.messages?.[0] || err)
+		toast.error(err.messages?.[0] || err.message)
 		console.error('Error fetching total applications:', err)
 	},
 })
@@ -195,32 +197,31 @@ watch(search, () => {
 	totalApplications.reload()
 })
 
+// The applicant's address is looked up on the server; this page never holds it.
 const emailResource = createResource({
-	url: 'frappe.core.doctype.communication.email.make',
-	makeParams(values) {
+	url: 'lms.lms.api.send_job_application_email',
+	makeParams() {
 		return {
-			recipients: selectedApplicant.value.email,
-			cc: emailForm.replyTo,
+			application: selectedApplicant.value.name,
 			subject: emailForm.subject,
-			content: emailForm.message,
-			doctype: 'LMS Job Application',
-			name: selectedApplicant.value.name,
-			send_email: 1,
-			now: true,
+			message: emailForm.message,
 		}
 	},
 })
 
 const openEmailModal = (applicant) => {
 	selectedApplicant.value = applicant
-	emailForm.subject = `Job Application for ${applications.data?.[0]?.job_title} - ${applicant.full_name}`
-	emailForm.replyTo = ''
+	emailForm.subject = __('Job Application for {0} - {1}').format(
+		applications.data?.[0]?.job_title,
+		applicant.full_name
+	)
 	emailForm.message = ''
 	showEmailModal.value = true
 }
 
 const sendEmail = (close) => {
-	emailResource.submit(
+	return submitResource(
+		emailResource,
 		{},
 		{
 			validate() {
@@ -236,14 +237,14 @@ const sendEmail = (close) => {
 				close()
 			},
 			onError: (err) => {
-				toast.error(err.messages?.[0] || err)
+				toast.error(err.messages?.[0] || err.message)
 			},
 		}
 	)
 }
 
 const downloadResume = (resumeUrl) => {
-	window.open(resumeUrl, '_blank')
+	openExternal(resumeUrl)
 }
 
 const getActionOptions = (row) => {
@@ -263,6 +264,14 @@ const getActionOptions = (row) => {
 	return options
 }
 
+// Only the job's poster and moderators reach this page.
+const emptyState = {
+	title: __('No applications yet'),
+	description: __(
+		'People who apply to this job show up here. Share the job link to reach more applicants.'
+	),
+}
+
 const breadcrumbs = computed(() => [
 	{ label: __('Jobs'), route: { name: 'Jobs' } },
 	{
@@ -274,7 +283,9 @@ const breadcrumbs = computed(() => [
 
 const applicationCountLabel = computed(() => {
 	const count = totalApplications.data ?? 0
-	return `${count} ${count === 1 ? __('Application') : __('Applications')}`
+	return count === 1
+		? __('1 application')
+		: __('{0} applications').format(count)
 })
 
 const applicationColumns = computed(() => {
@@ -282,14 +293,8 @@ const applicationColumns = computed(() => {
 		{
 			label: __('Full Name'),
 			key: 'full_name',
-			width: 3,
+			width: 6,
 			icon: 'lucide-user',
-		},
-		{
-			label: __('Email'),
-			key: 'email',
-			width: 3,
-			icon: 'lucide-at-sign',
 		},
 		{
 			label: __('Applied On'),
@@ -309,14 +314,15 @@ const applicationColumns = computed(() => {
 
 const applicantRows = computed(() => {
 	if (!applications.data) return []
-	const userMap = Object.fromEntries((users.data || []).map((u) => [u.name, u]))
+	const userMap = Object.fromEntries(
+		(users.data || []).map((u) => [u.application, u])
+	)
 	return applications.data.map((application) => {
-		const user = userMap[application.user] || {}
+		const user = userMap[application.name] || {}
 		return {
 			...application,
 			user_image: user.user_image,
 			full_name: user.full_name,
-			email: user.email,
 			applied_on: dayjs(application.creation).format('DD MMM YYYY'),
 		}
 	})
@@ -324,7 +330,7 @@ const applicantRows = computed(() => {
 
 usePageMeta(() => {
 	return {
-		title: `Applications - ${applications.data?.[0]?.job_title}`,
+		title: __('Applications - {0}').format(applications.data?.[0]?.job_title),
 		icon: brand.favicon,
 	}
 })

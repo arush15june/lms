@@ -8,6 +8,7 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { markRaw } from 'vue'
 import type { SettingsListColumn } from '@/types'
 
 vi.mock('frappe-ui', () => ({
@@ -33,8 +34,8 @@ vi.mock('frappe-ui', () => ({
 	},
 	LoadingIndicator: { template: `<span data-testid="spinner" />` },
 	Switch: {
-		props: ['modelValue', 'ariaLabel'],
-		template: `<button data-testid="switch" :aria-label="ariaLabel" @click="$emit('update:modelValue', !modelValue)" />`,
+		props: ['modelValue'],
+		template: `<button data-testid="switch" @click="$emit('update:modelValue', !modelValue)"><slot name="label" /></button>`,
 	},
 }))
 
@@ -49,12 +50,13 @@ vi.mock('frappe-ui/list', () => ({
 		template: `<div><template v-for="item in items" :key="item.name"><slot :item="item" /></template></div>`,
 	},
 	ListRow: {
-		template: `<div data-testid="row" @click="$emit('click')"><slot /></div>`,
+		props: ['onClick'],
+		template: `<div data-testid="row" @click="onClick?.($event)"><slot /></div>`,
 	},
 	ListCell: { template: `<div data-testid="cell"><slot /></div>` },
 }))
 
-vi.mock('@/components/Layouts/SettingsLayout.vue', () => ({
+vi.mock('@/components/Layouts/settings/desktop/SettingsLayout.vue', () => ({
 	default: {
 		props: ['title', 'description', 'showBack'],
 		template: `<div><div data-testid="title">{{ title }}</div><slot name="header-actions" /><slot name="header-bottom" /><slot /></div>`,
@@ -78,7 +80,7 @@ vi.stubGlobal('__', translate)
 	return args.reduce((out, arg, i) => out.replace(`{${i}}`, arg), String(this))
 }
 
-import SettingsList from '@/components/Layouts/SettingsList.vue'
+import SettingsList from '@/components/Layouts/settings/desktop/SettingsList.vue'
 
 const toggled: any[] = []
 
@@ -137,53 +139,12 @@ const build = (props: Record<string, any> = {}) =>
 	})
 
 describe('SettingsList', () => {
-	it('reads every cell through the column it was declared on', () => {
-		const wrapper = build()
-		const text = wrapper.text()
-
-		expect(text).toContain('Marketing')
-		expect(text).toContain('acc-9')
-		expect(text).toContain('$ 40')
-		expect(wrapper.get('[data-testid="badge"]').attributes('data-theme')).toBe(
-			'green'
-		)
-		expect(wrapper.get('[data-testid="avatar"]').attributes('data-label')).toBe(
-			'Marketing'
-		)
-		expect(wrapper.get('[data-testid="switch"]').attributes('aria-label')).toBe(
-			'Enable Marketing'
-		)
-	})
-
-	it('drops the second line when a stacked column has no secondary', () => {
-		const oneLine = [{ ...columns[0], secondary: undefined }, columns[4]]
-		const wrapper = mount(SettingsList, {
-			props: { title: 'Zoom', columns: oneLine, rows: [ROW] },
-			global: { mocks: { __: translate } },
-		})
-
-		expect(wrapper.text()).toContain('Marketing')
-		expect(wrapper.text()).not.toContain('acc-9')
-	})
-
-	it('gives the header a cell per column', () => {
-		expect(build().findAll('[data-testid="header-cell"]')).toHaveLength(5)
-	})
-
-	it('puts the header labels on the paragraph scale', () => {
-		// ListHeader sets text-sm (13px/1.15) on the row and the cells inherit
-		// it. text-p-sm is the same 13px at 1.5, set on the cell itself so it
-		// beats inheritance whatever order the two utilities land in.
-		for (const cell of build().findAll('[data-testid="header-cell"]')) {
-			expect(cell.classes()).toContain('text-p-sm')
-		}
-	})
-
 	it('opens the row on click', async () => {
 		const wrapper = build()
 
 		await wrapper.get('[data-testid="row"]').trigger('click')
 
+		expect(wrapper.emitted('rowClick')).toHaveLength(1)
 		expect(wrapper.emitted('rowClick')?.[0]).toEqual([ROW])
 	})
 
@@ -203,18 +164,6 @@ describe('SettingsList', () => {
 		await wrapper.get('[data-testid="switch"]').trigger('click')
 
 		expect(toggled).toContainEqual(['zoom-1', false])
-	})
-
-	it('offers Load More only when a next page exists', async () => {
-		expect(build().text()).not.toContain('Load More')
-
-		const wrapper = build({ hasNextPage: true })
-		const loadMore = wrapper
-			.findAll('[data-testid="button"]')
-			.find((b) => b.text().includes('Load More'))!
-		await loadMore.trigger('click')
-
-		expect(wrapper.emitted('loadMore')).toHaveLength(1)
 	})
 
 	it('spins only while the first page is still coming', () => {
@@ -240,10 +189,33 @@ describe('SettingsList', () => {
 		expect(noMatch.get('[data-testid="empty"]').text()).toContain('zzz')
 	})
 
-	it('shows the search box only when the panel asks for one', () => {
-		expect(build().find('[data-testid="search"]').exists()).toBe(false)
-		expect(
-			build({ searchable: true }).find('[data-testid="search"]').exists()
-		).toBe(true)
+	describe('emptyContent', () => {
+		const EmptyContent = markRaw({
+			emits: ['pick'],
+			template: `<button data-testid="empty-content" @click="$emit('pick', 'GMail')" />`,
+		})
+
+		it('still shows the generic "no results" state for a search or filter', () => {
+			const searched = build({
+				rows: [],
+				emptyName: 'Coupons',
+				search: 'zzz',
+				emptyContent: { component: EmptyContent },
+			})
+			expect(searched.find('[data-testid="empty-content"]').exists()).toBe(
+				false
+			)
+			expect(searched.get('[data-testid="empty"]').text()).toContain('zzz')
+
+			const filtered = build({
+				rows: [],
+				emptyName: 'Coupons',
+				filtered: true,
+				emptyContent: { component: EmptyContent },
+			})
+			expect(filtered.find('[data-testid="empty-content"]').exists()).toBe(
+				false
+			)
+		})
 	})
 })

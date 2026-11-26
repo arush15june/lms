@@ -1,6 +1,6 @@
 <template>
 	<div
-		class="flex flex-col border rounded-md p-3 h-full hover:border-outline-gray-3"
+		class="flex flex-col border rounded-5 p-3 h-full hover:border-outline-gray-3"
 	>
 		<div class="flex gap-x-4 mb-4">
 			<div class="flex flex-col space-y-2 flex-1 break-all">
@@ -13,7 +13,7 @@
 				<div class="flex items-center gap-x-1 text-sm text-ink-gray-7">
 					<span class="lucide-map-pin size-3" />
 					<span>
-						{{ job.location }}{{ job.country ? `, ${job.country}` : '' }}
+						{{ job.location }}{{ job.country ? `, ${__(job.country)}` : '' }}
 					</span>
 				</div>
 				<div
@@ -22,36 +22,32 @@
 				>
 					<span class="lucide-user size-3" />
 					<span>
-						{{ job.applicants }}
-						{{ job.applicants > 1 ? __('applicants') : __('applicant') }}
+						{{
+							job.applicants > 1
+								? __('{0} applicants').format(job.applicants)
+								: __('1 applicant')
+						}}
 					</span>
 				</div>
 			</div>
-			<!-- <img :src="job.company_logo" alt="Company Logo" class="size-8  rounded-full object-contain  bg-surface-base" /> -->
 		</div>
 		<div class="flex gap-x-2 items-center mt-auto">
 			<Badge>
-				{{ job.type }}
+				{{ __(job.type) }}
 			</Badge>
 			<Badge v-if="job.work_mode">
-				{{ job.work_mode }}
+				{{ __(job.work_mode) }}
 			</Badge>
 			<Badge>
-				{{ dayjs(job.creation).fromNow() }}
+				{{ serverTime(job.creation).fromNow() }}
 			</Badge>
 		</div>
-		<!-- <div
-			class="description text-ink-gray-9 text-sm"
-			v-html="sanitizeRichHTML(job.description)"
-		></div> -->
 	</div>
 </template>
 <script setup>
-import { sanitizeRichHTML } from '@/utils/sanitizeRichHTML'
-import { inject } from 'vue'
 import { Badge } from 'frappe-ui'
+import { serverTime } from '@/utils/dayjs'
 
-const dayjs = inject('$dayjs')
 const props = defineProps({
 	job: {
 		type: Object,
