@@ -66,15 +66,21 @@ jobs:
 
           push: true
 
+          # sha-<commit> never moves, so a deployment can pin it.
           tags: |
             ghcr.io/${{ github.repository }}:${{ github.ref_name }}
             ghcr.io/${{ github.repository }}:${{ env.IMAGE_TAG }}
+            ghcr.io/${{ github.repository }}:sha-${{ github.sha }}
 
+          # CACHE_BUST: the app-install layer clones frappe, payments and lms from
+          # apps.json, which is a secret and not part of the cache key. Without a
+          # per-run value, the GHA cache would reuse the old layer and ship stale code.
           build-args: |
             FRAPPE_BRANCH=${{ env.FRAPPE_BRANCH }}
             FRAPPE_PATH=https://github.com/frappe/frappe
             PYTHON_VERSION=3.14
             NODE_VERSION=24
+            CACHE_BUST=${{ github.sha }}-${{ github.run_id }}
 
           secret-files: |
             apps_json=${{ env.APPS_JSON_PATH }}
